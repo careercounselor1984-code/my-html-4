@@ -58,6 +58,20 @@ test('protected sheets do not get formula fix proposals',()=>{
  const report=A.audit({sheets:[{name:'평가통계',path:'xl/worksheets/sheet7.xml',cells,rows:new Map([[11,{}]]),protected:true,merges:[]}],totalFormulas:2,externalLinks:0});
  assert.equal(report.counts.repairable,0);
 });
+test('styled gaps, adjacent missing formulas, constants and manual inputs are distinct',()=>{
+ const cells=new Map();
+ for(const c of [cell('A',5,'B5+1'),cell('A',7,'B7+1'),cell('C',5,'D5+1'),
+  cell('C',7,'D7+1'),cell('E',5,'F5+1'),cell('E',8,'F8+1')])cells.set(c.address,c);
+ const sheet={name:'진행통계',path:'xl/worksheets/sheet1.xml',cells,
+  rows:new Map([[6,{}],[7,{}]]),occupied:new Set(['A6','C6','E6']),
+  populated:new Set(['C6']),protected:false,merges:[]};
+ const report=A.audit({sheets:[sheet],totalFormulas:6,externalLinks:0},[{address:'BT6',reason:'마지막 상담일 미입력'}]);
+ assert.equal(report.counts.missing,3);
+ assert.equal(report.counts.constant,1);
+ assert.equal(report.counts.input,1);
+ assert.equal(report.counts.repairable,0);
+ assert.equal(report.issues.find(i=>i.address==='BT6').kind,'input');
+});
 test('inline application embeds the auditor only through an authorized in-page panel',()=>{
  const html=fs.readFileSync(path.join(__dirname,'../counselor-management/index.html'),'utf8');
  for(const marker of ['id="formulaAuditFile"','id="formulaAuditApprove"','id="formulaAuditSave"','window.CounselorFormulaAudit?.mount();','shellAuditButton.onclick','archive,inflate,rebuild}']){

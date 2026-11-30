@@ -91,7 +91,7 @@ async function snapshot(bytes,Writer,Reader){
   const rid=item.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id');
   const path=sheetPath(relMap.get(rid)),name=item.getAttribute('name')||'';
   if(!path)throw Error('시트 참조 경로를 확인할 수 없습니다.');
-  const source=await get(path),dom=xml(source),cells=new Map(),occupied=new Set(),rows=new Map();
+  const source=await get(path),dom=xml(source),cells=new Map(),occupied=new Set(),rows=new Map(),populated=new Set();
   for(const row of byName(dom,'row')){
    const n=Number(row.getAttribute('r'));if(Number.isInteger(n))rows.set(n,row);
    for(const cell of byName(row,'c')){
@@ -100,6 +100,7 @@ async function snapshot(bytes,Writer,Reader){
     const f=one(cell,'f'),v=one(cell,'v'),type=cell.getAttribute('t')||'';
     if(f)count++;
     occupied.add(addr);
+    if(!f&&(v?.textContent.trim()||one(cell,'is')?.textContent.trim()))populated.add(addr);
     // A counselor workbook may have 400k+ styled, otherwise blank cells.
     // Index only formula/error cells. Occupied keeps us from inserting a
     // duplicate XML cell where an apparently empty styled cell exists.
@@ -108,7 +109,7 @@ async function snapshot(bytes,Writer,Reader){
    }
   }
   if(count>MAX_FORMULAS)throw Error('수식이 너무 많은 파일입니다. 30,000개 이하만 분석할 수 있습니다.');
-  sheets.push({name,path,source,dom,cells,occupied,rows,
+  sheets.push({name,path,source,dom,cells,occupied,rows,populated,
    protected:!!one(dom,'sheetProtection')||!!one(dom,'tableParts'),
    formulaRanges:byName(dom,'f').map(f=>f.getAttribute('ref')).filter(Boolean),
    merges:byName(dom,'mergeCell').map(c=>c.getAttribute('ref')).filter(Boolean)});
@@ -129,8 +130,8 @@ function repairableTarget(sheet,address){
  }
  return Array.from(cell.cell.children).every(n=>n.localName==='v'&&!n.textContent.trim());
 }
-function audit(model){
- const issues=[],counts={reference:0,cache:0,outlier:0,missing:0,external:0,repairable:0,formula:model.totalFormulas};
+function audit(model,inputs=[]){
+ const issues=[],counts={reference:0,cache:0,outlier:0,missing:0,constant:0,input:0,external:0,repairable:0,formula:model.totalFormulas};
  let seq=0;
  function add(kind,sheet,address,before,after,reason){
   counts[kind]++;if(after)counts.repairable++;
@@ -143,9 +144,10 @@ function audit(model){
    if(!perColumn.has(c.col))perColumn.set(c.col,[]);
    perColumn.get(c.col).push(c);
   }
-  const proposed=new Map();
+  const found=new Set();
   // Only two immediately adjacent formula rows of the SAME column can suggest a replacement.
   for(const [col,arr] of perColumn){
+   arr.sort((a,b)=>a.row-b.row);
    const byRow=new Map(arr.map(c=>[c.row,c]));
    for(const first of arr){
     const after=byRow.get(first.row+2),targetRow=first.row+1;
@@ -153,19 +155,27 @@ function audit(model){
     const replacement=guess(first,after,targetRow);
     if(!replacement)continue;
     const addr=col+targetRow,target=sheet.cells.get(addr);
-    if(!repairableTarget(sheet,addr)||target?.formula===replacement)continue;
-    if(target?.formulaNode && !target.formula)continue;
-    if(target&&!target.formulaNode && Array.from(target.cell.children).some(n=>n.textContent.trim()))continue;
-    proposed.set(addr,replacement);
+    if(target?.formula===replacement||target?.formulaNode&&!target.formula||sheet.merges.some(r=>within(r,addr))||sheet.formulaRanges?.some(r=>within(r,addr)))continue;
+    found.add(addr);
+    const current=target?.formula||'',safe=repairableTarget(sheet,addr)?replacement:'';
+    if(current)add(/#REF!/i.test(current)?'reference':'outlier',sheet,addr,current,safe,'위·아래 수식의 패턴과 다릅니다. 기준 파일 또는 Excel에서 확인하세요.');
+    else if(sheet.populated?.has(addr)||target?.type==='e')add('constant',sheet,addr,'','','주변 행에는 수식이 있고 이 셀에는 값만 있습니다. 예외 입력인지 수식 덮어쓰기인지 확인하세요.');
+    else add('missing',sheet,addr,'',safe,'위·아래 수식의 패턴이 같지만 이 셀이 비어 있습니다.');
+   }
+   for(let i=1;i<arr.length;i++){
+    const before=arr[i-1],after=arr[i],gap=after.row-before.row-1;
+    if(gap<2||gap>10||!safeFormula(before.formula)||!safeFormula(after.formula)
+      ||signature(before.formula,before.row)!==signature(after.formula,after.row))continue;
+    for(let row=before.row+1;row<after.row;row++){
+     const addr=col+row;
+     if(sheet.cells.has(addr)||sheet.merges.some(r=>within(r,addr))||sheet.formulaRanges?.some(r=>within(r,addr)))continue;
+     const constant=sheet.populated?.has(addr);
+     add(constant?'constant':'missing',sheet,addr,'','',constant?'연속된 수식 공백 구간에 값만 입력되어 있습니다.':'동일한 수식 패턴 사이에 연속 빈칸이 있습니다. 원래 수식이 필요한 행인지 확인하세요.');
+    }
    }
   }
-  for(const [addr,replacement] of proposed){
-   const target=sheet.cells.get(addr),current=target?.formula||'';
-   if(current){add(/#REF!/i.test(current)?'reference':'outlier',sheet,addr,current,replacement,'인접한 위·아래 수식 패턴이 일치함. 수식 의미는 사람이 확인해야 합니다.');}
-   else add('missing',sheet,addr,'',replacement,'위·아래 동일 패턴의 수식 사이에 빈 셀 또는 누락 셀 있음.');
-  }
   for(const c of sheet.cells.values()){
-   const already=proposed.has(c.address);
+   const already=found.has(c.address);
    if(c.formula&&/#REF!/i.test(c.formula)&&!already)add('reference',sheet,c.address,c.formula,'','참조 손상 수식 · 자동 복구 근거 부족');
    if(c.type==='e'&&/^#(REF!|DIV\/0!|VALUE!|NAME\?|NUM!|N\/A|NULL!|SPILL!|CALC!)$/i.test(c.cache))
     add('cache',sheet,c.address,c.formula,'','저장된 수식 결과 '+c.cache+' · Excel 재계산 필요. 수식 자체 오류인지 확인');
@@ -176,6 +186,7 @@ function audit(model){
   counts.external+=model.externalLinks;
   if(issues.length<LIMIT_ISSUES)issues.push({id:'issue-external',kind:'external',sheet:'통합 문서',address:'—',before:'',after:'',reason:'외부 연결 파일 '+model.externalLinks+'개 확인 · 연결 대상과 갱신 범위 검토',repairable:false,path:''});
  }
+ for(const issue of inputs)add('input',{name:'상담사관리현황',path:''},issue.address,'','',issue.reason);
  return {issues,counts,truncated:issues.length>=LIMIT_ISSUES,sheets:model.sheets.map(x=>({name:x.name,formulas:[...x.cells.values()].filter(c=>c.formulaNode).length}))};
 }
 function ensureValidPatches(model,report,selectedIds){
@@ -302,15 +313,15 @@ function mount(){
  function controls(){const n=picked.size;save.disabled=busy||!authorized()||!n||!review.checked;select.disabled=busy||!report?.counts.repairable;clear.disabled=busy||!n;exportBtn.disabled=busy||!report;}
  function render(){
   list.replaceChildren();summary.replaceChildren();if(!report){controls();return;}
-  const c=report.counts;summary.textContent='수식 '+c.formula+'개 · 참조손상 '+c.reference+'건 · 계산 오류 캐시 '+c.cache+'건 · 패턴 불일치 '+c.outlier+'건 · 누락 의심 '+c.missing+'건 · 외부참조 '+c.external+'건 · 복구 제안 '+c.repairable+'건';
+  const c=report.counts;summary.textContent='수식 '+c.formula+'개 · 참조손상 '+c.reference+'건 · 계산 오류 캐시 '+c.cache+'건 · 패턴 불일치 '+c.outlier+'건 · 수식 누락 의심 '+c.missing+'건 · 값 덮어쓰기 의심 '+c.constant+'건 · 입력 누락 '+c.input+'건 · 외부참조 '+c.external+'건 · 복구 제안 '+c.repairable+'건';
   const head=['적용','시트 / 셀','분류','기존 수식','수정 제안 / 확인사항'];
   const tr=root.document.createElement('tr');for(const label of head){const th=root.document.createElement('th');th.textContent=label;tr.append(th);}list.append(tr);
-  const types={reference:'참조 오류',cache:'계산 결과 오류',outlier:'수식 패턴 이상',missing:'수식 누락 의심',external:'외부 연결'};
+  const types={reference:'참조 오류',cache:'계산 결과 오류',outlier:'수식 패턴 이상',missing:'수식 누락 의심',constant:'수식 대신 값 입력 의심',input:'입력 누락',external:'외부 연결'};
   for(const i of report.issues){
    const row=root.document.createElement('tr'),box=root.document.createElement('input');box.type='checkbox';box.disabled=!i.repairable;box.checked=picked.has(i.id);
    box.setAttribute('aria-label',i.sheet+' '+i.address+' 수식 수정 선택');box.onchange=()=>{if(box.checked)picked.add(i.id);else picked.delete(i.id);review.checked=false;controls();};
    const td=root.document.createElement('td');td.append(box);row.append(td);
-   for(const value of [i.sheet+'!'+i.address,types[i.kind]||i.kind,(i.before?'='+i.before:'(빈 셀)'),
+   for(const value of [i.sheet+'!'+i.address,types[i.kind]||i.kind,(i.before?'='+i.before:i.kind==='constant'?'(수식 없음)':'(빈 셀)'),
     (i.after?'제안: ='+i.after+' / ':'')+i.reason]){
     const cell=root.document.createElement('td');cell.textContent=value;cell.style.whiteSpace='normal';cell.style.overflowWrap='anywhere';row.append(cell);
    }list.append(row);
@@ -327,8 +338,16 @@ function mount(){
   try{
    const bytes=await f.arrayBuffer(),Reader=root.CounselorExcel,Writer=root.CounselorCopyWriter;
    const current=await snapshot(bytes,Writer,Reader);if(token!==epoch)return;
-   data=bytes;model=current;report=audit(current);origin=f.name;
-   setStatus('로컬 점검 완료 · 원본 엑셀은 변경하지 않았습니다. 제안은 통계 산식의 정확성을 보증하지 않습니다.');
+   let inputs=[],inputStatus;
+   try{
+    const prepared=Reader.prepare(await Reader.readXlsx(bytes));
+    inputs=prepared.records.flatMap(record=>record.missingInputs);
+    const unchecked=['D','AN','SV'].filter(col=>!prepared.diagnostics.readColumns.includes(col));
+    inputStatus=unchecked.length?' · 일부 열 미연결: 수립일·취업일·IAP 종료일의 열 설정 확인':' · 입력 누락 점검 완료';
+   }catch(error){inputStatus=' · 입력 누락 점검 보류: '+error.message;}
+   if(token!==epoch)return;
+   data=bytes;model=current;report=audit(current,inputs);origin=f.name;
+   setStatus('로컬 수식 점검 완료'+inputStatus);
    render();
   }catch(e){if(token===epoch)setStatus('점검 중단: '+(e?.message||e));}
   finally{if(token===epoch){busy=false;controls();}}

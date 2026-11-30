@@ -21,7 +21,7 @@ test('strict Content-Security-Policy and external preset SRI match the actual fi
   assert.equal(external[1],digest(preset));
   assert.ok(csp[1].includes("'sha256-"+digest(inline[1])+"'"));
   assert.ok(csp[1].includes("'sha256-"+digest(preset)+"'"));
-  const marker='src="./formula-audit.js" integrity="sha256-';
+  const marker='src="./formula-audit.js?v=20261130-input-audit" integrity="sha256-';
   const position=html.indexOf(marker);
   assert.ok(position>=0,'formula auditor script must be pinned');
   const auditHash=html.slice(position+marker.length).split('"',1)[0];
