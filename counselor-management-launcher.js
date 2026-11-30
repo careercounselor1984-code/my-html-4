@@ -1,6 +1,6 @@
 /* North-center integration. Authorization comes from active server employee records. */
 (()=>{'use strict';
-const PAGE='p_counselor_management',VERSION='20261121-period-report-1';
+const PAGE='p_counselor_management',VERSION='20261130-verification-1';
 let generation=0,refreshingGeneration=null,current=null;
 const nativeRenderMenu=renderMenu,nativeLoadPage=loadPage;
 function syncMenu(){
