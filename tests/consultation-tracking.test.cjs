@@ -19,4 +19,39 @@ fields.clgFlowStatusUpdate.value='employed';fields.clgFlowStatusReason.value='�
 assert.throws(()=>get(s,reg),/참여상태 변경/);
 fields.clgFlowStatusVerified.checked=true;tracked=get(s,reg);
 assert.equal(tracked.status.value,'employed');assert.equal(tracked.status.confirmed,true);
-console.log('PASS only explicitly confirmed real consultations and status changes are sent; future dates blocked');
+const workbookStore=new Map();
+const workbookWindow={addEventListener:()=>{},__CLG_JOURNAL_EMPLOYEE:{email:'staff@example.test'},localStorage:{
+ getItem:key=>workbookStore.get(key)||null,setItem:(key,value)=>workbookStore.set(key,value)
+}};
+const enqueue=vm.runInNewContext("(function(){const owner='staff@example.test';"+source.slice(i,j)+";return queueCounselorWorkbookDates})()",{window:workbookWindow});
+fields.clgFlowStatusUpdate.value='';
+fields.clgActualCounselConfirmed.checked=false;
+s.tab.pageId='p01';
+enqueue(s,reg);
+assert.equal(workbookStore.size,0);
+fields.clgActualCounselConfirmed.checked=true;
+enqueue(s,reg);
+s.tab.pageId='p05';
+fields.clgActualCounselDate.value='2026-10-01';
+enqueue(s,reg,{state:{fields:{'#iapDate':'2026-10-01'}}});
+const [saved]=[...workbookStore.values()].map(value=>JSON.parse(value)[reg]);
+assert.equal(saved.consultation,'2026-11-01','earlier counseling cannot replace the latest confirmed day');
+assert.equal(saved.iapDate,'2026-10-01');
+assert.deepEqual(Object.keys(saved).sort(),['consultation','iapDate','savedAt']);
+
+const management=fs.readFileSync('counselor-management/index.html','utf8');
+const begin=management.indexOf('function planJournalWorkbookDates(');
+const end=management.indexOf('const journalWorkbookStatus=',begin);
+const plan=vm.runInNewContext(management.slice(begin,end)+';planJournalWorkbookDates',{
+ OD:{id:value=>value},X:{validDate:value=>/^\d{4}-\d{2}-\d{2}$/.test(value||''),management:()=>({active:true})},
+ W:{FIELDS:{BT:{key:'lastActualConsultAt',label:'마지막 상담일'},D:{key:'iapDate',label:'IAP 수립일'}}},
+ canQuickEdit:r=>!r.locked,changeSet:new Map()
+});
+const row={physicalRow:8,fields:{iapNo:reg,lastActualConsultAt:'2026-10-01',iapDate:'2026-09-01'}};
+const valid=plan({[reg]:saved},[row],'2026-11-30');
+assert.equal(valid.ready.length,1);
+assert.equal(valid.ready[0].address,'BT8');
+assert.equal(valid.blocked.length,1,'existing IAP date is preserved');
+assert.equal(plan({[reg]:saved},[row,row],'2026-11-30').ready.length,0);
+assert.equal(plan({[reg]:saved},[{...row,locked:true}],'2026-11-30').ready.length,0);
+console.log('PASS confirmed journal dates are queued, matched and guarded against duplicate or protected workbook rows');

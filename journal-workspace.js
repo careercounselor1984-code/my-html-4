@@ -166,6 +166,27 @@
   }
   return {consultation,status};
  }
+ function queueCounselorWorkbookDates(s,reg,savedIap){
+  if(!['p01','p02','p03','p04','p05'].includes(s.tab.pageId)||!/^A\d{10,30}$/.test(reg))return;
+  const account=String(owner||'').trim().toLowerCase();
+  if(!account||account!==String(window.__CLG_JOURNAL_EMPLOYEE?.email||'').trim().toLowerCase())return;
+  const {consultation}=collectScheduleTracking(s,reg);
+  const iapDate=savedIap?.state?.fields?.['#iapDate']||s.doc.getElementById('iapDate')?.value;
+  const key='clg_counselor_workbook_dates_v1:'+encodeURIComponent(account);
+  const storage=window.localStorage,queue=JSON.parse(storage.getItem(key)||'{}');
+  const previous=queue[reg]||{},next={...previous};
+  if(consultation&&(!previous.consultation||consultation.date>previous.consultation))next.consultation=consultation.date;
+  if(savedIap&&validDate(iapDate)&&iapDate<=localToday())next.iapDate=iapDate;
+  if(next.consultation===previous.consultation&&next.iapDate===previous.iapDate)return;
+  next.savedAt=new Date().toISOString();
+  delete queue[reg];
+  queue[reg]=next;
+  storage.setItem(key,JSON.stringify(Object.fromEntries(Object.entries(queue).slice(-1000))));
+ }
+ function queueWorkbookWithoutInterruptingSave(s,reg,savedIap){
+  try{queueCounselorWorkbookDates(s,reg,savedIap);return '';}
+  catch{return ' · 관리엑셀 연동 대기를 저장하지 못했습니다.';}
+ }
  function sendCalendarRequest(s,reg,data,stamp,show){
   const account=String(owner||'').trim().toLowerCase(),current=String(window.__CLG_JOURNAL_EMPLOYEE?.email||'').trim().toLowerCase();
   if(!account||account!==current||s.closed||s.flow?.reg!==reg)return;
@@ -401,7 +422,8 @@
      show('IAP 저장 확인이 되지 않았습니다. 화면의 오류·수정사유를 확인하세요.');return;
     }
     flow.stored=true;flow.savedFingerprint=fingerprint();flow.dirty=false;
-    show('✓ IAP 저장 확인 완료 · '+new Date().toLocaleTimeString('ko-KR'),true);
+    const workbookWarning=queueWorkbookWithoutInterruptingSave(s,reg,after);
+    show('✓ IAP 저장 확인 완료 · '+new Date().toLocaleTimeString('ko-KR')+workbookWarning,true);
      try{syncSavedIapToCalendar(s,reg,after,show)}catch(e){show('✓ IAP 저장 확인 완료 · 일정표 연동 보류: '+e.message,true)}
     return;
    }
@@ -425,7 +447,8 @@
    }catch(e){show('저장 실패 · 브라우저 저장공간 또는 접속 환경을 확인해 주세요.');return}
    flow.stored=true;flow.revision=snapshot.revision;
    flow.savedFingerprint=fingerprint();flow.dirty=false;
-   show('✓ 상담내용 전체 저장 완료 · '+new Date().toLocaleTimeString('ko-KR'),true);
+   const workbookWarning=queueWorkbookWithoutInterruptingSave(s,reg);
+   show('✓ 상담내용 전체 저장 완료 · '+new Date().toLocaleTimeString('ko-KR')+workbookWarning,true);
    try{syncSavedConsultationToCalendar(s,reg,snapshot,show)}catch(e){show('✓ 상담내용 저장 완료 · 일정표 연동 보류: '+e.message,true)}
   }
   lookupBtn.addEventListener('click',lookup);
