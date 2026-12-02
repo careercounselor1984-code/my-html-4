@@ -1,0 +1,12 @@
+# Keep build/diagnostic material out of the public Pages site.
+# Source remains visible through the public GitHub repository and its history.
+# Existing extension download ZIPs and operational HTML are intentionally retained.
+exclude:
+  - tests
+  - scripts
+  - supabase
+  - docs
+  - inspect-journal.txt
+  - workflow-heartbeat.txt
+  - kakao-image-copy-test.html
+  - kakao-sdk-share-test.html
