@@ -1,0 +1,37 @@
+name: Public journal distribution preview
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/build-public-distribution-preview.cjs'
+      - '.github/workflows/public-distribution-preview.yml'
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned minifier
+        run: npm install --prefix "$RUNNER_TEMP/journal-minifier" --no-audit --no-fund --ignore-scripts terser@5.44.0
+      - name: Create preview outside source
+        run: NODE_PATH="$RUNNER_TEMP/journal-minifier/node_modules" node scripts/build-public-distribution-preview.cjs "$RUNNER_TEMP/public-preview"
+      - name: Check startup in Chrome
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/public-preview/tests"
+          cp tests/full-runtime-browser-smoke.cjs tests/login-browser-smoke.cjs "$RUNNER_TEMP/public-preview/tests/"
+          cd "$RUNNER_TEMP/public-preview"
+          node tests/full-runtime-browser-smoke.cjs
+          node tests/login-browser-smoke.cjs
+          rm -r tests
+      - uses: actions/upload-artifact@v4
+        with:
+          name: public-journal-preview-not-deployed
+          path: ${{ runner.temp }}/public-preview
+          retention-days: 7
