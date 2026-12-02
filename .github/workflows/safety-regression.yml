@@ -17,6 +17,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check safety regression
         run: |
+          node tests/public-distribution-guard.test.cjs
           node --check client-guidance.js
           node --check journal-workspace.js
           node tests/iap-auto-calendar-bridge.test.cjs
