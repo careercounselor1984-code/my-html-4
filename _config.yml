@@ -10,3 +10,13 @@ exclude:
   - workflow-heartbeat.txt
   - kakao-image-copy-test.html
   - kakao-sdk-share-test.html
+  # Public sunset edition: auxiliary tools are not part of this Pages build.
+  - counselor-management
+  - kakao-workhub
+  - performance-2026
+  - performance-guide-2026.html
+  - work24-nearby-map.html
+  - login-test.html
+  - p11-decoded.html
+  - edoc-sign.html
+  - north-training-edoc-trial.html

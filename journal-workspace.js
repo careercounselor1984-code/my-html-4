@@ -2,36 +2,9 @@
 (()=>{'use strict';
  if(window.__CLG_CLIENT_WORKSPACE__)return;window.__CLG_CLIENT_WORKSPACE__=true;
 
- // The schedule tab is a workspace-first surface. Keep its controls, but do not spend
- // the first viewport on duplicate shell chrome or the optional bulletin feed.
- const compactScheduleStyle=document.createElement('style');
- compactScheduleStyle.id='clg-calendar-focus-style';
- compactScheduleStyle.textContent=`
- @media screen and (min-width:901px){
-  body.clg-tabs-enabled:has(iframe.clgWorkFrame.is-active[data-page-id="p_calendar"]) .topbar{
-   height:56px!important;min-height:56px!important;padding:5px 12px!important;gap:10px!important;
-  }
-  body.clg-tabs-enabled:has(iframe.clgWorkFrame.is-active[data-page-id="p_calendar"]) .breadcrumbs,
-  body.clg-tabs-enabled:has(iframe.clgWorkFrame.is-active[data-page-id="p_calendar"]) .pageSubtitle,
-  body.clg-tabs-enabled:has(iframe.clgWorkFrame.is-active[data-page-id="p_calendar"]) .center-board-bar{display:none!important}
-  body.clg-tabs-enabled:has(iframe.clgWorkFrame.is-active[data-page-id="p_calendar"]) .titleLine h1{font-size:17px!important}
-  body.clg-tabs-enabled:has(iframe.clgWorkFrame.is-active[data-page-id="p_calendar"]) .topActions>.topBtn{height:34px!important}
-  body.clg-tabs-enabled:has(iframe.clgWorkFrame.is-active[data-page-id="p_calendar"]) .workspace{
-   padding:5px 9px 6px!important;
-  }
-  body.clg-tabs-enabled:has(iframe.clgWorkFrame.is-active[data-page-id="p_calendar"]) .frameToolbar{
-   height:30px!important;flex:0 0 30px!important;padding:0 10px!important;
-  }
-  body.clg-tabs-enabled:has(iframe.clgWorkFrame.is-active[data-page-id="p_calendar"]) .workspaceCard{
-   border-radius:12px!important;
-  }
- }
- @media print{#clg-calendar-focus-style{display:none}}
- `;
- document.head.appendChild(compactScheduleStyle);
 
- const supported=new Set(['p00','p01','p02','p03','p04','p05','p06','p07','p10','p11','p12','p13','p16','p17','p21','p23','p30','p34']);
- const resetPages=new Set(['p00','p01','p02','p03','p04','p05','p06','p07','p10','p11','p13','p16','p17','p20','p21','p23','p30','p34']);
+ const supported=new Set(["p01", "p02", "p07"]);
+ const resetPages=new Set(["p01", "p02", "p07"]);
  const regSelector='#iapRegNo,#clgIapRegNo,#clgSudangIapRegNo';
  const nameSelector='#clientName,#participantName,#participant_name,#counseleeName,#client_name,#personName';
  const prefix='clg_work_drafts_v1:';let owner=window.__CLG_JOURNAL_EMPLOYEE?.email||'';
@@ -124,7 +97,7 @@
  // Mandatory registration -> local lookup -> edit -> confirmed save workflow.
  // The parent owns the guard so the legacy embedded forms keep their own logic.
  // Termination/follow-up (p11) and job matching (p12) do not require IAP lookup.
-  const requiredPages=new Set(['p01','p02','p03','p04','p05','p06','p07','p10','p13','p16','p17','p21','p23','p30','p34']);
+  const requiredPages=new Set(["p01", "p02", "p07"]);
  const requiredStoragePrefix='clg_required_consult_records_v1:';
  function requiredDbKey(){return requiredStoragePrefix+encodeURIComponent(owner)}
  function requiredStorage(){return window.GoodJobPrivacy?.storage||window.localStorage}
@@ -140,116 +113,6 @@
  }
 
 
- // A saved journal is not a confirmed server change. Keep confirmation and history separate.
- const calendarSyncTasks=new Map(),calendarSyncDone=new Map(),calendarSyncQueue=new Map();
- const validDate=value=>{
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(value||''))return false;
-  const d=new Date(value+'T12:00:00Z');return !Number.isNaN(d.getTime())&&d.toISOString().slice(0,10)===value;
- };
- const localToday=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
- function collectScheduleTracking(s,reg){
-  const d=s.doc,id=name=>d.getElementById(name),consultConfirmed=id('clgActualCounselConfirmed')?.checked;
-  let consultation=null,status=null;
-  if(consultConfirmed){
-   const date=String(id('clgActualCounselDate')?.value||'');
-   if(!validDate(date)||date>localToday())throw Error('실제 상담일은 오늘 또는 과거의 올바른 날짜로 지정해 주세요.');
-   const draft=String(s.tab.draftId||s.tab.id||'').replace(/[^a-zA-Z0-9_-]/g,'_');
-   const sourceKey=('journal:'+s.tab.pageId+':'+draft+':'+date+':'+reg).slice(0,180);
-   consultation={regNo:reg,date,pageId:s.tab.pageId,sourceKey};
-  }
-  const state=String(id('clgFlowStatusUpdate')?.value||'');
-  if(state){
-   const date=String(id('clgFlowStatusDate')?.value||''),reason=String(id('clgFlowStatusReason')?.value||'').trim();
-   if(!id('clgFlowStatusVerified')?.checked||!validDate(date)||date>localToday()||reason.length<4||reason.length>300)
-    throw Error('참여상태 변경은 적용일·사유(4자 이상)·확인 체크가 필요합니다.');
-   status={value:state,date,reason,confirmed:true};
-  }
-  return {consultation,status};
- }
- function queueCounselorWorkbookDates(s,reg,savedIap){
-  if(!['p01','p02','p03','p04','p05'].includes(s.tab.pageId)||!/^A\d{10,30}$/.test(reg))return;
-  const account=String(owner||'').trim().toLowerCase();
-  if(!account||account!==String(window.__CLG_JOURNAL_EMPLOYEE?.email||'').trim().toLowerCase())return;
-  const {consultation}=collectScheduleTracking(s,reg);
-  const iapDate=savedIap?.state?.fields?.['#iapDate']||s.doc.getElementById('iapDate')?.value;
-  const key='clg_counselor_workbook_dates_v1:'+encodeURIComponent(account);
-  const storage=window.localStorage,queue=JSON.parse(storage.getItem(key)||'{}');
-  const previous=queue[reg]||{},next={...previous};
-  if(consultation&&(!previous.consultation||consultation.date>previous.consultation))next.consultation=consultation.date;
-  if(savedIap&&validDate(iapDate)&&iapDate<=localToday())next.iapDate=iapDate;
-  if(next.consultation===previous.consultation&&next.iapDate===previous.iapDate)return;
-  next.savedAt=new Date().toISOString();
-  delete queue[reg];
-  queue[reg]=next;
-  storage.setItem(key,JSON.stringify(Object.fromEntries(Object.entries(queue).slice(-1000))));
- }
- function queueWorkbookWithoutInterruptingSave(s,reg,savedIap){
-  try{queueCounselorWorkbookDates(s,reg,savedIap);return '';}
-  catch{return ' · 관리엑셀 연동 대기를 저장하지 못했습니다.';}
- }
- function sendCalendarRequest(s,reg,data,stamp,show){
-  const account=String(owner||'').trim().toLowerCase(),current=String(window.__CLG_JOURNAL_EMPLOYEE?.email||'').trim().toLowerCase();
-  if(!account||account!==current||s.closed||s.flow?.reg!==reg)return;
-  const key=account+':'+reg,version=String(stamp||'')+':'+String(data.consultation?.sourceKey||'')+':'+JSON.stringify(data.status||{});
-  if(calendarSyncTasks.has(key)){
-   const queue=calendarSyncQueue.get(key)||[];
-   queue.push(()=>sendCalendarRequest(s,reg,data,stamp,show));
-   calendarSyncQueue.set(key,queue);
-   show('✓ 상담 저장 확인 완료 · 이전 작업이 끝나면 일정표에 반영합니다.',true);return;
-  }
-  if(version&&calendarSyncDone.get(key)===version){show('✓ 상담 저장 확인 완료 · 일정표 반영 확인됨',true);return}
-  const frame=document.createElement('iframe');frame.hidden=true;frame.setAttribute('aria-hidden','true');
-  frame.src='https://careercounselor1984-code.github.io/my-html-9/clients.html';
-  const requestId=crypto.randomUUID(),targetOrigin=new URL(frame.src).origin;
-  let timeout;
-  const finish=(ok,message)=>{
-   clearTimeout(timeout);window.removeEventListener('message',receive);frame.remove();calendarSyncTasks.delete(key);
-   if(ok)calendarSyncDone.set(key,version);
-   if(String(owner||'').trim().toLowerCase()===account&&!s.closed)
-    show((ok?'✓ 상담 저장 확인 완료 · 일정표 반영 완료':'✓ 상담 저장 확인 완료 · 일정표 미반영')+(message?' · '+message:''),ok);
-   const queue=calendarSyncQueue.get(key);
-   while(queue?.length&&!calendarSyncTasks.has(key))queue.shift()();
-   if(!queue?.length)calendarSyncQueue.delete(key);
-  };
-  const receive=e=>{
-   if(e.source!==frame.contentWindow||e.origin!==targetOrigin||e.data?.type!=='goodjob:client-link-result:v1'||e.data.requestId!==requestId)return;
-   finish(e.data.ok===true,String(e.data.message||''));
-  };
-  calendarSyncTasks.set(key,{finish});window.addEventListener('message',receive);
-  timeout=setTimeout(()=>finish(false,'응답이 없습니다. 일정표 연결 점검에서 확인하세요.'),20000);
-  frame.onload=()=>{
-   if(!calendarSyncTasks.has(key)||String(owner||'').trim().toLowerCase()!==account||s.closed){finish(false,'계정이 변경되었습니다.');return}
-   frame.contentWindow.postMessage({...data,requestId,expectedEmail:account},targetOrigin);
-  };
-  document.body.append(frame);show('✓ 상담 저장 확인 완료 · 일정표 반영 확인 중…',true);
- }
- function syncSavedIapToCalendar(s,reg,saved,show){
-  const f=saved?.state?.fields||{},pick=(...v)=>v.find(x=>typeof x==='string'&&x.trim())?.trim()||'';
-  const name=pick(s.doc.querySelector(nameSelector)?.value,s.client?.name,f['#clientName'],f['#participantName'],f['#personName']);
-  const iapDate=pick(s.doc.getElementById('iapDate')?.value,f['#iapDate']);
-  const serviceEnd=pick(s.doc.getElementById('svcEnd')?.value,f['#svcEnd']);
-  const jobCertExpire=pick(s.doc.getElementById('jobCertExpire')?.value,f['#jobCertExpire']);
-  if(!/^A\d{10,30}$/.test(reg)||name.length<2||name.includes('*')||!validDate(iapDate)){
-   show('✓ IAP 저장 확인 완료 · 일정표 미반영(이름·IAP 수립일 확인 필요)',true);return;
-  }
-  if((serviceEnd&&!validDate(serviceEnd))||(jobCertExpire&&!validDate(jobCertExpire))){
-   show('✓ IAP 저장 확인 완료 · 일정표 미반영(만료일 형식 확인 필요)',true);return;
-  }
-  const values={name,iapDate,type:f['name:userType:2']===true?'2':'1'};
-  if(serviceEnd)values.serviceEnd=serviceEnd;
-  if(jobCertExpire)values.jobCertExpire=jobCertExpire;
-  const {consultation,status}=collectScheduleTracking(s,reg);
-  const profile={regNo:reg,values};
-  sendCalendarRequest(s,reg,{type:'goodjob:client-link:v1',profile,consultation,status},
-   saved.updatedAt||'',show);
- }
- function syncSavedConsultationToCalendar(s,reg,snapshot,show){
-  const {consultation,status}=collectScheduleTracking(s,reg);
-  if(!consultation&&!status)return;
-  sendCalendarRequest(s,reg,{type:'goodjob:client-consultation:v1',regNo:reg,consultation,status},
-   snapshot.updatedAt||'',show);
- }
- window.addEventListener('clg-auth-logout',()=>{calendarSyncQueue.clear();for(const task of [...calendarSyncTasks.values()])task.finish(false,'로그아웃으로 중단');calendarSyncDone.clear()});
 
  function installRequiredFlow(s){
   if(!requiredPages.has(s.tab.pageId)||s.closed||s.flow||!s.doc?.body)return;
@@ -273,13 +136,8 @@
    '#clgRequiredFlowBar .clg-flow-status{font-size:12px!important;color:#9f2c22!important;font-weight:800!important}',
    '#clgRequiredFlowBar .clg-flow-status.saved{color:#11633e!important}',
    '#clgRequiredFlowBar button{margin-left:auto!important}',
-   '#clgFlowTracking{margin:0 0 10px;padding:8px 13px;background:#f8fbff;border:1px solid #dbe6f3;border-radius:9px;font-size:12px}',
-   '#clgFlowTracking[hidden]{display:none!important}#clgFlowTracking .clg-tracking-line{display:flex;flex-wrap:wrap;gap:10px;align-items:center}',
-   '#clgFlowTracking label{display:flex;gap:6px;align-items:center}#clgFlowTracking input[type=date],#clgFlowTracking select,#clgFlowTracking input:not([type]){min-height:30px;padding:5px;border:1px solid #b8c8dc;border-radius:6px}',
-   '#clgFlowTracking input[type=checkbox]{width:16px;height:16px}#clgFlowTracking details{margin-top:8px}#clgFlowTracking summary{cursor:pointer}',
 
    '@media(max-width:540px){#clgRequiredFlowGate .clg-flow-dialog{padding:17px!important}#clgRequiredFlowGate .clg-flow-grid{grid-template-columns:1fr!important}#clgRequiredFlowBar button{margin-left:0!important;width:100%!important}}',
-   '@media print{#clgRequiredFlowBar,#clgRequiredFlowGate,#clgFlowTracking{display:none!important}}'
   ].join('');
   doc.head.appendChild(style);
   // These six native cards only store selected shared fields; the unified save also stores the complete form.
@@ -291,9 +149,6 @@
   bar.innerHTML='<div class="clg-flow-number" id="clgFlowNumber"></div><div class="clg-flow-status" id="clgFlowStatus" role="status">③ 상담내용 작성 후 저장하세요.</div><button type="button" id="clgFlowSave" class="clg-flow-primary">④ 상담내용 저장</button>';
   doc.body.prepend(bar);doc.body.appendChild(gate);
 
-  const tracking=doc.createElement('section');tracking.id='clgFlowTracking';tracking.className='clg-required-flow';tracking.hidden=true;
-  tracking.innerHTML='<div class="clg-tracking-line"><label><input type="checkbox" id="clgActualCounselConfirmed"> 실제 상담 실시 확인 · 상담이력에 기록</label><label>실제 상담일 <input type="date" id="clgActualCounselDate" value="'+localToday()+'"></label></div><details class="clg-status-panel"><summary>취업·중단·종료 상태를 직접 확인한 경우만 변경 (선택)</summary><div class="clg-tracking-line"><label>상태<select id="clgFlowStatusUpdate"><option value="">변경 없음</option><option value="employed">취업</option><option value="paused">일시 중지</option><option value="ended">종료·중단</option><option value="active">참여 중으로 복구</option></select></label><label>적용일<input type="date" id="clgFlowStatusDate" value="'+localToday()+'"></label><label>사유<input id="clgFlowStatusReason" maxlength="300" placeholder="예: 실제 취업일 확인"></label><label><input type="checkbox" id="clgFlowStatusVerified"> 실제 상태 변경을 확인했습니다</label></div><small>내담자 일정의 확인용 상태에만 반영하며 고용24 전산 상태를 변경하지 않습니다.</small></details>';
-  bar.after(tracking);
 
   const covered=[...doc.body.children].filter(el=>el!==bar&&el!==gate).map(el=>({el,wasInert:el.inert}));
   const lockEditor=()=>covered.forEach(({el})=>{el.inert=true});
@@ -386,7 +241,7 @@
    flow.revision=previous?.revision||null;
    flow.dirty=false;flow.savedFingerprint=previous?fingerprint():null;flow.initialFingerprint=fingerprint();
    id('clgFlowNumber').textContent='IAP '+reg+' · ① 번호 확인 ② 검색 완료';
-   bar.hidden=false;tracking.hidden=false;gate.remove();
+   bar.hidden=false;gate.remove();
    syncClient(s);
    show(previous?'✓ 검색 완료 · 기존 저장자료 확인. 수정 후 다시 저장하세요.':'✓ 검색 완료 · 이 화면에 저장된 자료가 없습니다. 신규 작성 후 저장하세요.',!!previous);
    // IAP has its own async confirmation/optimistic lock: never overwrite with a parallel snapshot.
@@ -412,7 +267,6 @@
     show('상담내용을 먼저 작성한 다음 저장해 주세요.');return;
    }
    const reg=flow.reg;
-   try{collectScheduleTracking(s,reg)}catch(e){show(e.message);return}
    if(s.tab.pageId==='p05'){
     const before=nativeIapRecord(reg);
     try{id('iapParticipantSaveBtn')?.click()}catch{show('IAP 저장이 실패했습니다. 다시 확인해 주세요.');return}
@@ -422,9 +276,7 @@
      show('IAP 저장 확인이 되지 않았습니다. 화면의 오류·수정사유를 확인하세요.');return;
     }
     flow.stored=true;flow.savedFingerprint=fingerprint();flow.dirty=false;
-    const workbookWarning=queueWorkbookWithoutInterruptingSave(s,reg,after);
-    show('✓ IAP 저장 확인 완료 · '+new Date().toLocaleTimeString('ko-KR')+workbookWarning,true);
-     try{syncSavedIapToCalendar(s,reg,after,show)}catch(e){show('✓ IAP 저장 확인 완료 · 일정표 연동 보류: '+e.message,true)}
+    show('✓ IAP 저장 확인 완료 · '+new Date().toLocaleTimeString('ko-KR'),true);
     return;
    }
    const key=storageKey(reg);
@@ -447,9 +299,7 @@
    }catch(e){show('저장 실패 · 브라우저 저장공간 또는 접속 환경을 확인해 주세요.');return}
    flow.stored=true;flow.revision=snapshot.revision;
    flow.savedFingerprint=fingerprint();flow.dirty=false;
-   const workbookWarning=queueWorkbookWithoutInterruptingSave(s,reg);
-   show('✓ 상담내용 전체 저장 완료 · '+new Date().toLocaleTimeString('ko-KR')+workbookWarning,true);
-   try{syncSavedConsultationToCalendar(s,reg,snapshot,show)}catch(e){show('✓ 상담내용 저장 완료 · 일정표 연동 보류: '+e.message,true)}
+   show('✓ 상담내용 전체 저장 완료 · '+new Date().toLocaleTimeString('ko-KR'),true);
   }
   lookupBtn.addEventListener('click',lookup);
   noInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();lookup()}});
@@ -462,7 +312,6 @@
     if(!flow.searched||!e.target.closest?.('#iapParticipantSaveBtn,#iapEditSaveBtn'))return;
     win.setTimeout(()=>{
      const saved=nativeIapRecord(flow.reg);
-     if(saved&&!flow.needsSave()){flow.stored=true;flow.savedFingerprint=fingerprint();flow.dirty=false;show('✓ IAP 저장된 내용 확인',true);try{syncSavedIapToCalendar(s,flow.reg,saved,show)}catch(e){show('✓ IAP 저장 확인 완료 · 일정표 연동 보류: '+e.message,true)}}
     },0);
    });
   }
