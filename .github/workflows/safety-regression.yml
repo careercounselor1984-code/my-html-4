@@ -15,7 +15,35 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+      - name: Detect the published edition
+        id: edition
+        shell: bash
+        run: |
+          if grep -Fq 'id="legacyNoticeDialog"' index.html; then
+            echo 'edition=legacy' >> "$GITHUB_OUTPUT"
+          elif grep -Fq '공개 구버전 이용이 종료되었습니다' index.html; then
+            echo 'edition=closed' >> "$GITHUB_OUTPUT"
+          else
+            echo 'edition=full' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Validate public edition contract
+        if: steps.edition.outputs.edition != 'full'
+        run: node tests/public-legacy.test.cjs
+
+      - name: Check the three-form edition
+        if: steps.edition.outputs.edition == 'legacy'
+        run: |
+          node --check journal-workspace.js
+          node tests/public-distribution-guard.test.cjs
+          node tests/initial-easy-mode.test.cjs
+          node tests/initial-opinion-summary.test.cjs
+          node tests/initial-brief-record.test.cjs
+          node tests/tab-f5-shortcut.test.cjs
+          node tests/secure-backup.test.cjs
+
       - name: Check safety regression
+        if: steps.edition.outputs.edition == 'full'
         run: |
           node tests/public-distribution-guard.test.cjs
           node --check client-guidance.js
@@ -41,6 +69,7 @@ jobs:
           node tests/workexperience-catalog.test.cjs
 
       - name: Verify initial opinion helper with actual DOM
+        if: steps.edition.outputs.edition == 'full'
         run: |
           npm install --prefix /tmp/initial-dom-test jsdom@30.1.2 --no-audit --no-fund
           NODE_PATH=/tmp/initial-dom-test/node_modules node tests/job-archive-dom.test.cjs
@@ -75,6 +104,7 @@ jobs:
           NODE_PATH=/tmp/initial-dom-test/node_modules node tests/client-date-source.test.cjs
 
       - name: Headless Chrome initial-counseling focused-form smoke
+        if: steps.edition.outputs.edition == 'full'
         run: |
           node tests/initial-easy-browser-smoke.cjs
           node tests/card-reason-browser-smoke.cjs
@@ -83,6 +113,7 @@ jobs:
           node tests/training-browser-smoke.cjs
 
       - name: Headless Chrome initial-screen smoke (unauthenticated)
+        if: steps.edition.outputs.edition == 'full'
         shell: bash
         run: |
           set -euo pipefail
