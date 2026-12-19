@@ -7,9 +7,9 @@ const scripts=(html,name)=>{const rows=[...html.matchAll(/<script\b([^>]*)>([\s\
 if (page.includes('id="legacyNoticeDialog"')){
  const rows=JSON.parse(page.match(/^const PAGES = (\[.*\]);$/m)[1]);
  assert.deepEqual(rows.map(r=>r.id),['p01','p02','p07']);
- assert.match(page,/2026년 12월 31일/);
+ assert.match(page,/2026년 12월 중/);
  assert.match(page,/제작 및 저작권 안내/);
- assert.match(shell,/2026년 12월 31일/);
+ assert.match(shell,/2026년 12월 중/);
  assert.doesNotMatch(page+shell,/clgWorkAlertBridge|id="clgScheduleNextDialog"|^PAGES\.push\(/m);
  assert.doesNotMatch(workspace,/goodjob:client-link:v1|goodjob:client-consultation:v1/);
  assert.match(workspace,/clg_required_consult_records_v1:/);
