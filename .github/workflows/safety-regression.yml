@@ -19,7 +19,9 @@ jobs:
         id: edition
         shell: bash
         run: |
-          if grep -Fq 'id="legacyNoticeDialog"' index.html; then
+          if grep -Fq "frame.setAttribute('sandbox','allow-scripts')" index.html; then
+            echo 'edition=standalone-legacy' >> "$GITHUB_OUTPUT"
+          elif grep -Fq 'id="legacyNoticeDialog"' index.html; then
             echo 'edition=legacy' >> "$GITHUB_OUTPUT"
           elif grep -Fq '공개 구버전 이용이 종료되었습니다' index.html; then
             echo 'edition=closed' >> "$GITHUB_OUTPUT"
